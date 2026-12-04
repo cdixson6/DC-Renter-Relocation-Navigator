@@ -1,0 +1,6 @@
+{
+  "name": "DC Renter & Relocation Navigator",
+  "description": "Compare Washington, DC and close-in suburban ZIP codes against HUD SAFMR and Census ACS rent benchmarks, and check whether a listed rent is in line with public data.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

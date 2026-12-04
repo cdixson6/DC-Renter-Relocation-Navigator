@@ -1,0 +1,689 @@
+import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { AlertTriangle, ChevronDown, ChevronRight, Info } from "lucide-react";
+import {
+  DISTANCE_BANDS,
+  INCOME_RANGES,
+  money,
+  search,
+  templateExplain,
+  validateFilters,
+  type BR,
+  type IncomeRangeId,
+  type Priority,
+  type RankedZip,
+  type SearchResult,
+  type Validation,
+} from "../engine";
+import type { AppDataset } from "../types";
+import { MetroLines } from "./MetroLines";
+import { WorkAreaCombobox } from "./WorkAreaCombobox";
+import { YouDecideBox } from "./YouDecideBox";
+
+interface ZipFinderTabProps {
+  data: AppDataset;
+  includeSuburbs: boolean;
+  onIncludeSuburbsChange: (val: boolean) => void;
+}
+
+const BEDROOM_OPTIONS: { value: BR; label: string }[] = [
+  { value: 0, label: "Studio" },
+  { value: 1, label: "1 BR" },
+  { value: 2, label: "2 BR" },
+  { value: 3, label: "3 BR" },
+];
+
+const PRIORITY_OPTIONS: { value: Priority; label: string }[] = [
+  { value: "balanced", label: "Balanced" },
+  { value: "cost", label: "Lowest cost" },
+  { value: "distance", label: "Closest" },
+];
+
+function fitBadgeClass(fit: RankedZip["fit"]): string {
+  switch (fit) {
+    case "fits":
+      return "bg-emerald-50 text-emerald-800 border-emerald-200";
+    case "stretch":
+      return "bg-amber-50 text-amber-900 border-amber-200";
+    case "over":
+      return "bg-red-50 text-red-800 border-red-200";
+  }
+}
+
+function formatIncomeMaxRent(incomeMaxRent: { low: number | null; high: number | null }): string {
+  const { low, high } = incomeMaxRent;
+  if (low != null && high != null) {
+    return `30% of income: ${money(low)}–${money(high)}/mo`;
+  }
+  if (low == null && high != null) {
+    return `30% of income: up to ${money(high)}/mo`;
+  }
+  if (low != null && high == null) {
+    return `30% of income: ${money(low)}+/mo`;
+  }
+  return "30% of income: —";
+}
+
+export function ZipFinderTab({
+  data,
+  includeSuburbs,
+  onIncludeSuburbsChange,
+}: ZipFinderTabProps) {
+  const [budgetMax, setBudgetMax] = useState<string>("");
+  const [bedrooms, setBedrooms] = useState<BR | null>(null);
+  const [workArea, setWorkArea] = useState<string>("");
+  const [incomeRange, setIncomeRange] = useState<IncomeRangeId | "">("");
+  const [maxDistanceBand, setMaxDistanceBand] = useState<string>("");
+  const [priority, setPriority] = useState<Priority>("balanced");
+
+  const [validation, setValidation] = useState<Validation | null>(null);
+  const [result, setResult] = useState<SearchResult | null>(null);
+  const [expandedZips, setExpandedZips] = useState<Record<string, boolean>>({});
+  const [excludedOpen, setExcludedOpen] = useState(false);
+
+  useEffect(() => {
+    setResult((prev) => {
+      if (!prev) return null;
+      const check = validateFilters(data, prev.filters);
+      if (!check.ok || !check.filters) return null;
+      return search(data, check.filters);
+    });
+  }, [data]);
+
+  const selectableDistanceBands = DISTANCE_BANDS.filter((b) => Number.isFinite(b.maxMiles));
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const raw = {
+      budgetMax: budgetMax.trim() === "" ? null : Number(budgetMax),
+      bedrooms: bedrooms,
+      workArea: workArea || null,
+      incomeRange: incomeRange || null,
+      maxDistanceBand: maxDistanceBand === "" ? null : Number(maxDistanceBand),
+      priority,
+      includeSuburbs,
+    };
+
+    const check = validateFilters(data, raw);
+    setValidation(check);
+
+    if (!check.ok || !check.filters) {
+      setResult(null);
+      return;
+    }
+
+    const searchRes = search(data, check.filters);
+    setResult(searchRes);
+    setExpandedZips({});
+    setExcludedOpen(false);
+  }
+
+  function toggleRow(zip: string) {
+    setExpandedZips((prev) => ({ ...prev, [zip]: !prev[zip] }));
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+      {/* Left column: Search Form */}
+      <section
+        aria-label="Search criteria"
+        className="lg:col-span-4 rounded-lg border border-slate-200 bg-white p-5 sm:p-6"
+      >
+        <h2 className="text-lg font-bold text-slate-900">Your housing criteria</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Compare DC ZIP codes against public HUD and Census benchmarks.
+        </p>
+
+        <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
+          {/* Monthly budget max */}
+          <div>
+            <label htmlFor="budget-max" className="block text-sm font-semibold text-slate-800 mb-1.5">
+              Monthly budget max ($/mo)
+            </label>
+            <input
+              id="budget-max"
+              type="number"
+              inputMode="numeric"
+              min={500}
+              max={10000}
+              step="any"
+              placeholder="e.g. 2400"
+              value={budgetMax}
+              onChange={(e) => setBudgetMax(e.target.value)}
+              className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+          </div>
+
+          {/* Bedrooms */}
+          <fieldset>
+            <legend className="block text-sm font-semibold text-slate-800 mb-1.5">Bedrooms</legend>
+            <div className="grid grid-cols-4 gap-1.5 rounded-md bg-slate-100 p-1">
+              {BEDROOM_OPTIONS.map((opt) => {
+                const selected = bedrooms === opt.value;
+                return (
+                  <label
+                    key={opt.value}
+                    className={`flex min-h-[40px] cursor-pointer items-center justify-center rounded px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-within:ring-2 focus-within:ring-teal-600 ${
+                      selected
+                        ? "bg-white text-teal-800 shadow-xs font-semibold"
+                        : "text-slate-700 hover:text-slate-900"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="finder-bedrooms"
+                      value={opt.value}
+                      checked={selected}
+                      onChange={() => setBedrooms(opt.value)}
+                      className="sr-only"
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          {/* Work area */}
+          <WorkAreaCombobox
+            id="work-area-combobox"
+            label="Work area"
+            workAreas={data.workAreas}
+            value={workArea}
+            onChange={setWorkArea}
+          />
+
+          {/* Income range */}
+          <div>
+            <label htmlFor="finder-income" className="block text-sm font-semibold text-slate-800 mb-1.5">
+              Household income range <span className="font-normal text-slate-500">(optional)</span>
+            </label>
+            <select
+              id="finder-income"
+              value={incomeRange}
+              onChange={(e) => setIncomeRange(e.target.value as IncomeRangeId | "")}
+              className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            >
+              <option value="">Blank (skip affordability check)</option>
+              {(Object.keys(INCOME_RANGES) as IncomeRangeId[]).map((key) => (
+                <option key={key} value={key}>
+                  {INCOME_RANGES[key].label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Max distance */}
+          <div>
+            <label htmlFor="finder-distance" className="block text-sm font-semibold text-slate-800 mb-1.5">
+              Max straight-line distance
+            </label>
+            <select
+              id="finder-distance"
+              value={maxDistanceBand}
+              onChange={(e) => setMaxDistanceBand(e.target.value)}
+              className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            >
+              <option value="">Any distance</option>
+              {selectableDistanceBands.map((band) => (
+                <option key={band.band} value={String(band.band)}>
+                  {band.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Priority */}
+          <fieldset>
+            <legend className="block text-sm font-semibold text-slate-800 mb-1.5">Priority</legend>
+            <div className="grid grid-cols-3 gap-1.5 rounded-md bg-slate-100 p-1">
+              {PRIORITY_OPTIONS.map((opt) => {
+                const selected = priority === opt.value;
+                return (
+                  <label
+                    key={opt.value}
+                    className={`flex min-h-[40px] cursor-pointer items-center justify-center rounded px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors focus-within:ring-2 focus-within:ring-teal-600 ${
+                      selected
+                        ? "bg-white text-teal-800 shadow-xs font-semibold"
+                        : "text-slate-700 hover:text-slate-900"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="finder-priority"
+                      value={opt.value}
+                      checked={selected}
+                      onChange={() => setPriority(opt.value)}
+                      className="sr-only"
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          {/* Include suburbs toggle */}
+          <div className="pt-1">
+            <label className="flex min-h-[44px] cursor-pointer items-start gap-3 rounded-md border border-slate-200 bg-slate-50/70 p-3 hover:bg-slate-50">
+              <input
+                id="include-suburbs"
+                type="checkbox"
+                checked={includeSuburbs}
+                onChange={(e) => onIncludeSuburbsChange(e.target.checked)}
+                className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              <span className="text-sm leading-snug text-slate-800">
+                Include close-in suburbs (Arlington, Alexandria, Montgomery County)
+              </span>
+            </label>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full min-h-[44px] rounded-md bg-teal-700 px-4 py-2.5 text-base font-semibold text-white transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-2 whitespace-nowrap"
+          >
+            Find ZIP codes
+          </button>
+        </form>
+      </section>
+
+      {/* Right column: Validation & Results */}
+      <section aria-label="Search results" className="lg:col-span-8 space-y-5">
+        {/* Validation issues checklist */}
+        {validation && !validation.ok && (
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 p-5 text-red-950"
+          >
+            <h3 className="text-base font-semibold text-red-900">
+              Please complete the items below to run a search:
+            </h3>
+            <ul className="mt-2.5 space-y-1.5 text-sm">
+              {validation.issues.map((issue) => (
+                <li key={issue} className="flex items-start gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-red-400 bg-white text-xs font-bold text-red-700"
+                  >
+                    !
+                  </span>
+                  <span>{issue}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Validation notes as grey info lines */}
+        {validation && validation.notes.length > 0 && (
+          <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-100/80 px-4 py-3 text-sm text-slate-700">
+            {validation.notes.map((note) => (
+              <div key={note} className="flex items-start gap-2">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                <span>{note}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Empty state before valid search */}
+        {!result && (!validation || validation.ok) && (
+          <div className="rounded-lg border border-slate-200 bg-white p-8 text-center sm:p-10">
+            <h3 className="text-lg font-bold text-slate-900">No search run yet</h3>
+            <p className="mx-auto mt-2 max-w-lg text-base leading-relaxed text-slate-600">
+              Enter your maximum monthly budget, select a bedroom size, and choose a work area on the
+              left, then select <span className="font-semibold text-slate-900">Find ZIP codes</span>.
+            </p>
+          </div>
+        )}
+
+        {/* Results view */}
+        {result && (
+          <>
+            {/* Warnings in yellow */}
+            {result.warnings.length > 0 && (
+              <div
+                role="status"
+                className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950"
+              >
+                {result.warnings.map((warning) => (
+                  <div key={warning} className="flex items-start gap-2.5 text-sm leading-relaxed">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                      aria-hidden="true"
+                    />
+                    <span>{warning}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Header strip + 30% of income chip */}
+            <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Top matching ZIP codes
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    Ranked for {result.workArea.name} ·{" "}
+                    {result.filters.bedrooms === 0 ? "Studio" : `${result.filters.bedrooms} BR`} ·
+                    Max {money(result.filters.budgetMax)}/mo
+                  </p>
+                </div>
+                {result.incomeMaxRent && (
+                  <div className="rounded-md border border-teal-200 bg-teal-50 px-3 py-1.5 text-sm font-medium text-teal-900 tabular-nums">
+                    {formatIncomeMaxRent(result.incomeMaxRent)}
+                  </div>
+                )}
+              </div>
+
+              {/* Desktop table (md and up) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th scope="col" className="py-3 pl-5 pr-3 w-14">Rank</th>
+                      <th scope="col" className="py-3 px-3">ZIP &amp; area</th>
+                      <th scope="col" className="py-3 px-3">Typical rent</th>
+                      <th scope="col" className="py-3 px-3">Fit</th>
+                      <th scope="col" className="py-3 px-3">Distance</th>
+                      <th scope="col" className="py-3 px-3">Nearest Metro</th>
+                      <th scope="col" className="py-3 pl-3 pr-5 text-right">Income share</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {result.ranked.map((row) => {
+                      const isExpanded = !!expandedZips[row.zip];
+                      return (
+                        <Fragment key={row.zip}>
+                          <tr
+                            onClick={() => toggleRow(row.zip)}
+                            className="cursor-pointer transition-colors hover:bg-slate-50/90"
+                          >
+                            <td className="py-4 pl-5 pr-3 align-top font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleRow(row.zip);
+                                }}
+                                aria-expanded={isExpanded}
+                                aria-label={`Row ${row.rank}, ZIP ${row.zip}, ${isExpanded ? "collapse details" : "expand details"}`}
+                                className="inline-flex items-center gap-1 rounded py-0.5 text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+                              >
+                                {isExpanded ? (
+                                  <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                                )}
+                                <span>{row.rank}</span>
+                              </button>
+                            </td>
+
+                            <td className="py-4 px-3 align-top">
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-slate-900 tabular-nums">
+                                  ZIP {row.zip}
+                                </span>
+                                {row.suburb && (
+                                  <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">
+                                    suburb
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-0.5 text-sm text-slate-600 leading-snug max-w-[230px]">
+                                {row.label}
+                              </div>
+                            </td>
+
+                            <td className="py-4 px-3 align-top tabular-nums">
+                              <div className="text-slate-900">
+                                {money(row.benchmark.low)}–{money(row.benchmark.high)}
+                              </div>
+                              <div className="text-sm font-bold text-slate-900">
+                                Midpoint {money(row.benchmark.expected)}
+                              </div>
+                              {row.benchmark.acs !== null && (
+                                <div className="mt-0.5 text-xs text-slate-500">
+                                  Census {money(row.benchmark.acs)}
+                                  {row.benchmark.acsMoe != null ? ` ± ${money(row.benchmark.acsMoe)}` : ""}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-4 px-3 align-top">
+                              <span
+                                className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${fitBadgeClass(row.fit)}`}
+                              >
+                                {row.fit}
+                              </span>
+                            </td>
+
+                            <td className="py-4 px-3 align-top tabular-nums">
+                              <div className="font-medium text-slate-900">{row.distance.miles} mi</div>
+                              <div className="text-xs text-slate-600">{row.distance.bandLabel}</div>
+                            </td>
+
+                            <td className="py-4 px-3 align-top">
+                              <MetroLines metro={row.distance.nearestMetro} />
+                            </td>
+
+                            <td className="py-4 pl-3 pr-5 align-top text-right tabular-nums">
+                              {row.affordability ? (
+                                <div>
+                                  <div className="font-medium text-slate-900">
+                                    {row.affordability.text}
+                                  </div>
+                                  <div className="text-xs text-slate-500">
+                                    {row.affordability.status}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+
+                          {isExpanded && (
+                            <tr className="bg-slate-50/70">
+                              <td colSpan={7} className="px-5 py-4 border-t border-slate-100">
+                                <div className="space-y-3">
+                                  <div>
+                                    <h4 className="text-xs font-semibold text-slate-700">
+                                      Why ZIP {row.zip} ranked #{row.rank}
+                                    </h4>
+                                    <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                                      {row.reasons.map((reason) => (
+                                        <li key={reason}>{reason}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="text-xs font-medium text-slate-500 mr-1">
+                                      Citations:
+                                    </span>
+                                    {row.benchmark.citations.map((cit) => (
+                                      <span
+                                        key={cit}
+                                        className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700"
+                                      >
+                                        {cit}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile card-list (<md, 375px-friendly) */}
+              <div className="divide-y divide-slate-200 md:hidden">
+                {result.ranked.map((row) => {
+                  const isExpanded = !!expandedZips[row.zip];
+                  return (
+                    <div key={row.zip} className="p-4">
+                      <button
+                        type="button"
+                        onClick={() => toggleRow(row.zip)}
+                        aria-expanded={isExpanded}
+                        className="w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                                #{row.rank}
+                              </span>
+                              <span className="font-semibold text-slate-900 tabular-nums">
+                                ZIP {row.zip}
+                              </span>
+                              {row.suburb && (
+                                <span className="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-700">
+                                  suburb
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-sm text-slate-600">{row.label}</p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold ${fitBadgeClass(row.fit)}`}
+                            >
+                              {row.fit}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 grid grid-cols-2 gap-3 text-sm tabular-nums">
+                          <div>
+                            <div className="text-xs text-slate-500">Typical rent</div>
+                            <div className="text-slate-900">
+                              {money(row.benchmark.low)}–{money(row.benchmark.high)}
+                            </div>
+                            <div className="font-bold text-slate-900">
+                              Midpoint {money(row.benchmark.expected)}
+                            </div>
+                            {row.benchmark.acs !== null && (
+                              <div className="text-xs text-slate-500">
+                                Census {money(row.benchmark.acs)}
+                                {row.benchmark.acsMoe != null ? ` ± ${money(row.benchmark.acsMoe)}` : ""}
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            <div className="text-xs text-slate-500">Distance</div>
+                            <div className="font-medium text-slate-900">
+                              {row.distance.miles} mi · {row.distance.bandLabel}
+                            </div>
+                            {row.affordability && (
+                              <div className="mt-1">
+                                <span className="text-xs text-slate-500">Income share: </span>
+                                <span className="font-medium text-slate-900">
+                                  {row.affordability.text}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-3 pt-2.5 border-t border-slate-100">
+                          <div className="text-xs text-slate-500 mb-0.5">Nearest Metro</div>
+                          <MetroLines metro={row.distance.nearestMetro} />
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-3 rounded-md bg-slate-50 p-3 space-y-2.5 border border-slate-200">
+                          <ul className="list-disc space-y-1 pl-4 text-sm text-slate-700">
+                            {row.reasons.map((reason) => (
+                              <li key={reason}>{reason}</li>
+                            ))}
+                          </ul>
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.benchmark.citations.map((cit) => (
+                              <span
+                                key={cit}
+                                className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-xs text-slate-700"
+                              >
+                                {cit}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="border-t border-slate-200 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
+                Select any row to view ranking reasons and source citations.
+              </div>
+            </div>
+
+            {/* Summary card */}
+            <div className="rounded-lg border border-slate-200 bg-white p-5">
+              <h3 className="text-base font-bold text-slate-900">Summary</h3>
+              <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 tabular-nums">
+                {templateExplain(result)}
+              </p>
+            </div>
+
+            {/* Collapsible Excluded (n) list */}
+            <div className="rounded-lg border border-slate-200 bg-white">
+              <button
+                type="button"
+                onClick={() => setExcludedOpen((v) => !v)}
+                aria-expanded={excludedOpen}
+                className="flex w-full min-h-[44px] items-center justify-between px-5 py-3 text-left text-sm font-semibold text-slate-900 hover:bg-slate-50 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+              >
+                <span>Excluded ({result.excluded.length})</span>
+                {excludedOpen ? (
+                  <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                )}
+              </button>
+              {excludedOpen && (
+                <div className="border-t border-slate-200 px-5 py-4">
+                  {result.excluded.length === 0 ? (
+                    <p className="text-sm text-slate-600">
+                      No ZIP codes were excluded under these filters.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2 text-sm text-slate-700">
+                      {result.excluded.map((ex) => (
+                        <li key={ex.zip} className="leading-snug">
+                          <span className="font-semibold text-slate-900 tabular-nums">
+                            ZIP {ex.zip}
+                          </span>{" "}
+                          <span className="text-slate-600">({ex.label})</span> — {ex.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* You decide box */}
+            <YouDecideBox />
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
