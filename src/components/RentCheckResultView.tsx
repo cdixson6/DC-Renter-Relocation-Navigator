@@ -71,17 +71,17 @@ export function BenchmarkRangeBar({ result }: { result: RentCheckResult }) {
 
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <span className="font-semibold text-slate-800">
+      <div className="space-y-1 text-sm">
+        <div className="font-semibold text-slate-800">
           Public benchmark range vs. your comparison rent
-        </span>
-        <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+        </div>
+        <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
           Compared: {money(comparedRent)} ({result.comparison})
-        </span>
+        </div>
       </div>
 
       {/* Track */}
-      <div className="relative mt-7 mb-7 h-4 w-full rounded-full bg-slate-200">
+      <div className="relative mt-10 mb-5 h-4 w-full rounded-full bg-slate-200">
         {/* Typical range fill */}
         <div
           className="absolute top-0 h-4 rounded-full bg-teal-600/25 border border-teal-700/40"
@@ -101,15 +101,15 @@ export function BenchmarkRangeBar({ result }: { result: RentCheckResult }) {
 
         {/* Compared rent marker */}
         <div
-          className="absolute -top-2 flex -translate-x-1/2 flex-col items-center"
+          className="absolute inset-y-0 flex -translate-x-1/2 flex-col items-center"
           style={{ left: `${rentPct}%` }}
         >
           <span
-            className={`whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold text-white tabular-nums -mt-6 ${markerColor}`}
+            className={`absolute bottom-full mb-2 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold text-white tabular-nums ${markerColor}`}
           >
             {money(comparedRent)}
           </span>
-          <span className={`mt-0.5 h-6 w-1 rounded-full ${markerColor}`} />
+          <span className={`absolute -top-1 h-6 w-1 rounded-full ${markerColor}`} />
         </div>
       </div>
 
