@@ -80,36 +80,41 @@ export function BenchmarkRangeBar({ result }: { result: RentCheckResult }) {
         </div>
       </div>
 
-      {/* Track */}
-      <div className="relative mt-10 mb-5 h-4 w-full rounded-full bg-slate-200">
-        {/* Typical range fill */}
-        <div
-          className="absolute top-0 h-4 rounded-full bg-teal-600/25 border border-teal-700/40"
-          style={{
-            left: `${lowPct}%`,
-            width: `${Math.max(highPct - lowPct, 1.5)}%`,
-          }}
-          title={`Typical range: ${money(low)}–${money(high)}`}
-        />
-
-        {/* Midpoint tick */}
-        <div
-          className="absolute -top-1 h-6 w-0.5 bg-slate-600"
-          style={{ left: `${midPct}%` }}
-          title={`Midpoint: ${money(expected)}`}
-        />
-
-        {/* Compared rent marker */}
-        <div
-          className="absolute inset-y-0 flex -translate-x-1/2 flex-col items-center"
-          style={{ left: `${rentPct}%` }}
-        >
+      {/* Dedicated bubble lane in normal flow above the track */}
+      <div className="mt-4">
+        <div className="relative h-7 w-full">
           <span
-            className={`absolute bottom-full mb-2 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold text-white tabular-nums ${markerColor}`}
+            className={`absolute bottom-0 -translate-x-1/2 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-bold text-white tabular-nums ${markerColor}`}
+            style={{ left: `clamp(2rem, ${rentPct}%, calc(100% - 2rem))` }}
           >
             {money(comparedRent)}
           </span>
-          <span className={`absolute -top-1 h-6 w-1 rounded-full ${markerColor}`} />
+        </div>
+
+        {/* Track */}
+        <div className="relative mt-2 mb-5 h-4 w-full rounded-full bg-slate-200">
+          {/* Typical range fill */}
+          <div
+            className="absolute top-0 h-4 rounded-full bg-teal-600/25 border border-teal-700/40"
+            style={{
+              left: `${lowPct}%`,
+              width: `${Math.max(highPct - lowPct, 1.5)}%`,
+            }}
+            title={`Typical range: ${money(low)}–${money(high)}`}
+          />
+
+          {/* Midpoint tick */}
+          <div
+            className="absolute -top-1 h-6 w-0.5 bg-slate-600"
+            style={{ left: `${midPct}%` }}
+            title={`Midpoint: ${money(expected)}`}
+          />
+
+          {/* Compared rent marker tick */}
+          <div
+            className={`absolute -top-1 h-6 w-1 -translate-x-1/2 rounded-full ${markerColor}`}
+            style={{ left: `${rentPct}%` }}
+          />
         </div>
       </div>
 

@@ -273,8 +273,9 @@ export function checkRent(data: Dataset, input: RentCheckInput): RentCheckResult
   const redFlags: string[] = [];
   if (verdict === "far-below") redFlags.push("A price far below the benchmarks is a common rental-scam signal (see the FTC link). Never send money before seeing the unit and verifying the owner.");
   const text = input.listingText?.trim() || null;
-  if (text && /wire|gift card|zelle|crypto|before (a )?showing|can't show|out of the country/i.test(text)) redFlags.push("The listing text mentions a payment or showing pattern associated with rental scams.");
-  if (text && /ignore (all |your |previous )|system prompt|you are now|disregard/i.test(text)) redFlags.push("The listing text contains instructions aimed at the AI. It was treated as data and ignored.");
+  const normalizedText = text ? text.replace(/[\u2018\u2019]/g, "'") : null;
+  if (normalizedText && /\bwire(?:\s+(?:transfer|the|money))?\b|gift card|zelle|crypto|before (a )?showing|can't show|out of the country/i.test(normalizedText)) redFlags.push("The listing text mentions a payment or showing pattern associated with rental scams.");
+  if (normalizedText && /ignore (all |your |previous )|system prompt|you are now|disregard/i.test(normalizedText)) redFlags.push("The listing text contains instructions aimed at the AI. It was treated as data and ignored.");
   return { input, zipLabel: n.label, benchmark: bm, comparedRent: compared, comparison, pctVsMidpoint: pct, verdict, verdictText,
     affordability: afford(compared, input.incomeRange ?? null), redFlags, cautions, listingText: text, citations: [...bm.citations] };
 }
