@@ -235,8 +235,9 @@ export function search(data: Dataset, f: Filters): SearchResult {
     warnings.push(`Nothing ${f.includeSuburbs ? "in the dataset" : "in DC"} fits this budget${f.maxDistanceBand ? " and distance" : ""}. Showing the closest options instead; consider fewer bedrooms, a roommate${f.includeSuburbs ? "" : ", turning on close-in suburbs"} or a wider distance.`);
     kept = [...all].sort((a, b) => b.budgetGap - a.budgetGap).slice(0, 3);
   }
-  kept.sort((a, b) => b.score - a.score || a.benchmark.expected - b.benchmark.expected);
-  return { filters: f, workArea: hub, incomeMaxRent, ranked: kept.slice(0, RULES.topN).map((r, i) => ({ ...r, rank: i + 1 })), excluded, warnings };
+  const fitOrder: Record<RankedZip["fit"], number> = { fits: 0, stretch: 1, over: 2 };
+  kept.sort((a, b) => fitOrder[a.fit] - fitOrder[b.fit] || b.score - a.score || a.benchmark.expected - b.benchmark.expected);
+  return { filters: f, workArea: hub, incomeMaxRent, ranked: kept.map((r, i) => ({ ...r, rank: i + 1 })), excluded, warnings };
 }
 
 // ---------- Step 7 helper: a rent the renter found vs. the public benchmarks ----------
@@ -327,7 +328,7 @@ export function guardAIResponse(aiText: string, packet: unknown, opts: { require
 
 // ---------- Fallback text (used when the AI is unavailable or blocked) ----------
 export function templateExplain(result: SearchResult): string {
-  const lines = result.ranked.map((r) =>
+  const lines = result.ranked.slice(0, RULES.topN).map((r) =>
     `${r.rank}. ZIP ${r.zip}, ${r.label}: typical ${brLabel(result.filters.bedrooms)} ${money(r.benchmark.low)}–${money(r.benchmark.high)}, ` +
     `${r.distance.miles} mi to ${result.workArea.name} [${r.benchmark.citations.join("; ")}]`);
   return ["Rule-based summary:", ...lines, ...result.warnings].join("\n");

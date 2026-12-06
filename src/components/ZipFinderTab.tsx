@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Info } from "lucide-react";
 import {
   DISTANCE_BANDS,
   INCOME_RANGES,
+  RULES,
   money,
   search,
   templateExplain,
@@ -54,6 +55,13 @@ function fitBadgeClass(fit: RankedZip["fit"]): string {
   }
 }
 
+function fitLabel(row: RankedZip): string {
+  if (row.fit === "stretch") {
+    return `stretch: ${money(Math.abs(row.budgetGap))} over`;
+  }
+  return row.fit;
+}
+
 function formatIncomeMaxRent(incomeMaxRent: { low: number | null; high: number | null }): string {
   const { low, high } = incomeMaxRent;
   if (low != null && high != null) {
@@ -85,6 +93,7 @@ export function ZipFinderTab({
 
   const [validation, setValidation] = useState<Validation | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
+  const [showAllMatches, setShowAllMatches] = useState(false);
   const [expandedZips, setExpandedZips] = useState<Record<string, boolean>>({});
   const [excludedOpen, setExcludedOpen] = useState(false);
 
@@ -116,11 +125,13 @@ export function ZipFinderTab({
 
     if (!check.ok || !check.filters) {
       setResult(null);
+      setShowAllMatches(false);
       return;
     }
 
     const searchRes = search(data, check.filters);
     setResult(searchRes);
+    setShowAllMatches(false);
     setExpandedZips({});
     setExcludedOpen(false);
   }
@@ -128,6 +139,14 @@ export function ZipFinderTab({
   function toggleRow(zip: string) {
     setExpandedZips((prev) => ({ ...prev, [zip]: !prev[zip] }));
   }
+
+  const totalMatches = result?.ranked.length ?? 0;
+  const displayedRanked = result
+    ? showAllMatches
+      ? result.ranked
+      : result.ranked.slice(0, RULES.topN)
+    : [];
+  const hasMoreMatches = totalMatches > RULES.topN;
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
@@ -378,6 +397,9 @@ export function ZipFinderTab({
                     {result.filters.bedrooms === 0 ? "Studio" : `${result.filters.bedrooms} BR`} ·
                     Max {money(result.filters.budgetMax)}/mo
                   </p>
+                  <p className="mt-1 text-xs font-medium text-slate-600 tabular-nums">
+                    Showing {displayedRanked.length} of {totalMatches} matching ZIP codes
+                  </p>
                 </div>
                 {result.incomeMaxRent && (
                   <div className="rounded-md border border-teal-200 bg-teal-50 px-3 py-1.5 text-sm font-medium text-teal-900 tabular-nums">
@@ -401,7 +423,7 @@ export function ZipFinderTab({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {result.ranked.map((row) => {
+                    {displayedRanked.map((row) => {
                       const isExpanded = !!expandedZips[row.zip];
                       return (
                         <Fragment key={row.zip}>
@@ -462,9 +484,9 @@ export function ZipFinderTab({
 
                             <td className="py-4 px-3 align-top">
                               <span
-                                className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${fitBadgeClass(row.fit)}`}
+                                className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold whitespace-nowrap tabular-nums ${fitBadgeClass(row.fit)}`}
                               >
-                                {row.fit}
+                                {fitLabel(row)}
                               </span>
                             </td>
 
@@ -548,7 +570,7 @@ export function ZipFinderTab({
 
               {/* Mobile card-list (<md, 375px-friendly) */}
               <div className="divide-y divide-slate-200 md:hidden">
-                {result.ranked.map((row) => {
+                {displayedRanked.map((row) => {
                   const isExpanded = !!expandedZips[row.zip];
                   return (
                     <div key={row.zip} className="p-4">
@@ -578,9 +600,9 @@ export function ZipFinderTab({
 
                           <div className="flex items-center gap-2 shrink-0">
                             <span
-                              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold ${fitBadgeClass(row.fit)}`}
+                              className={`inline-flex items-center rounded border px-2 py-0.5 text-xs font-semibold whitespace-nowrap tabular-nums ${fitBadgeClass(row.fit)}`}
                             >
-                              {row.fit}
+                              {fitLabel(row)}
                             </span>
                             {isExpanded ? (
                               <ChevronDown className="h-4 w-4 text-slate-500" aria-hidden="true" />
@@ -666,6 +688,21 @@ export function ZipFinderTab({
                   );
                 })}
               </div>
+
+              {hasMoreMatches && (
+                <div className="border-t border-slate-200 px-5 py-3 flex justify-center sm:justify-start">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMatches((v) => !v)}
+                    aria-expanded={showAllMatches}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+                  >
+                    {showAllMatches
+                      ? `Show top ${RULES.topN}`
+                      : `Show all ${totalMatches} matches`}
+                  </button>
+                </div>
+              )}
 
               <div className="border-t border-slate-200 bg-slate-50/60 px-5 py-2.5 text-xs text-slate-600">
                 Select any row to view ranking reasons and source citations.

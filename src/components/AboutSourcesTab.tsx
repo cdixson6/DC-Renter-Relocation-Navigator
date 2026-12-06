@@ -98,7 +98,9 @@ export function AboutSourcesTab({ data }: AboutSourcesTabProps) {
                 </strong>{" "}
                 over budget, and is <strong className="text-slate-900">excluded</strong> above{" "}
                 {Math.round(RULES.stretchPct * 100)}% over budget (or outside your selected distance
-                limit). Up to {RULES.topN} results are shown.
+                limit). Every ZIP that fits ranks above every stretch ZIP; within each group, ZIPs
+                are ordered by score (then lower midpoint rent), showing the top {RULES.topN} by
+                default with an option to view all matches.
               </p>
             </div>
           </div>
