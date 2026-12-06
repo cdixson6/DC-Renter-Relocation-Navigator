@@ -364,6 +364,8 @@ const PARSE_RESPONSE_SCHEMA = {
         preferences: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
+          description:
+            'Every soft or unfilterable preference in the user\'s request, in the user\'s own words, including quality or style wishes such as "nothing fancy", "small", or "quiet". Do not drop any. Do not include supported filters or proximity to a named place that was set as filters.workArea.',
         },
       },
       required: [
@@ -386,6 +388,8 @@ const PARSE_RESPONSE_SCHEMA = {
     unsupportedPreferences: {
       type: Type.ARRAY,
       items: { type: Type.STRING },
+      description:
+        'Every soft or unfilterable preference in the user\'s request, in the user\'s own words, including quality or style wishes such as "nothing fancy", "small", or "quiet". Do not drop any. Do not list proximity to a named place when that place was set as filters.workArea (the distance reference).',
     },
   },
   required: [
@@ -427,7 +431,7 @@ function buildParseSystemInstruction(workAreas: AllowedWorkArea[]): string {
     "- filters.maxDistanceBand: 1 (under 2 mi), 2 (2-4 mi / up to 4 mi), 3 (4-7 mi / up to 7 mi), 4 (7+ mi), or null.",
     "- filters.includeSuburbs: true if user mentions suburbs, Arlington, Alexandria, Montgomery County, Bethesda, Silver Spring, VA, MD, or a VA/MD ZIP; false if user asks for DC only; otherwise null.",
     '- filters.priority: "cost" (cheapest/lowest rent), "distance" (closest/shortest commute), "balanced", or null.',
-    "- filters.preferences and unsupportedPreferences: Short phrases for preferences this app cannot filter (e.g., pet-friendly, parking, in-unit laundry, gym, walkable, nightlife, quiet, schools, metro line preference). Do NOT list supported filters (budget, bedrooms, work area, distance, income, priority, suburbs).",
+    '- filters.preferences and unsupportedPreferences: Include EVERY soft or unfilterable preference in the user\'s request, in the user\'s own words, including quality or style wishes such as "nothing fancy", "small", or "quiet" (as well as amenities or vibe such as pet-friendly, parking, in-unit laundry, gym, walkable, nightlife, schools, or specific Metro line). Do NOT drop any preference. Do NOT list supported filters (budget, bedrooms, work area, distance band, income, priority, suburbs). Do NOT list proximity to a named place as unfilterable when that place was set as filters.workArea (the distance reference).',
     "- zip: 5-digit ZIP code string if the user mentioned a specific ZIP, else null.",
     "- rent: Monthly asking rent in dollars (number) if mentioned for affordability, else null.",
     "- incomeLow / incomeHigh: Annual gross income numbers stated by the user. Single income -> incomeLow = value, incomeHigh = null. Range ($70k-$90k) -> incomeLow = 70000, incomeHigh = 90000. Under $60k -> incomeLow = null, incomeHigh = 60000. Over $160k -> incomeLow = 160000, incomeHigh = null.",

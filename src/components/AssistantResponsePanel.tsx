@@ -146,9 +146,9 @@ function ZipSearchUnderstood({
 
       {parsed.unsupportedPreferences.length > 0 && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
-          <span className="font-semibold">Preferences that can&apos;t be filtered:</span>{" "}
-          {parsed.unsupportedPreferences.join(", ")}. We don&apos;t have data that measures those,
-          so they won&apos;t change the ranking.
+          <span className="font-semibold">Not used to filter or rank results:</span>{" "}
+          {parsed.unsupportedPreferences.join(", ")}. Distance to the place you named and the
+          nearest Metro station are shown in the results.
         </div>
       )}
 
@@ -163,13 +163,16 @@ function ZipSearchUnderstood({
         </div>
       )}
 
-      {validation && validation.notes.length > 0 && (
-        <ul className="space-y-1 text-xs text-slate-600">
-          {validation.notes.map((note) => (
-            <li key={note}>{note}</li>
-          ))}
-        </ul>
-      )}
+      {validation &&
+        validation.notes.filter((note) => !note.startsWith("Preferences (")).length > 0 && (
+          <ul className="space-y-1 text-xs text-slate-600">
+            {validation.notes
+              .filter((note) => !note.startsWith("Preferences ("))
+              .map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+          </ul>
+        )}
 
       <p className="text-sm text-slate-700">
         Review or edit the criteria below, then select{" "}
