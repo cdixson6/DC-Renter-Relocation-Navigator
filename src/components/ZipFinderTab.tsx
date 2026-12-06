@@ -34,7 +34,11 @@ type SummaryState =
   | { status: "idle"; text: string }
   | { status: "loading"; text: string }
   | { status: "ai"; text: string }
-  | { status: "fallback"; text: string };
+  | { status: "fallback"; text: string; notice?: string };
+
+function stripRuleBasedHeader(text: string): string {
+  return text.replace(/^Rule-based summary:\s*\r?\n?/, "");
+}
 
 interface ZipFinderTabProps {
   data: AppDataset;
@@ -141,7 +145,7 @@ export function ZipFinderTab({
       }
       const nextRes = search(data, check.filters);
       explainAbortRef.current?.abort();
-      setSummaryState({ status: "fallback", text: templateExplain(nextRes) });
+      setSummaryState({ status: "fallback", text: stripRuleBasedHeader(templateExplain(nextRes)) });
       return nextRes;
     });
 
@@ -172,7 +176,7 @@ export function ZipFinderTab({
     explainAbortRef.current = controller;
     const reqId = ++explainReqIdRef.current;
 
-    const fallbackText = templateExplain(searchRes);
+    const fallbackText = stripRuleBasedHeader(templateExplain(searchRes));
     const top5Result: SearchResult = {
       ...searchRes,
       ranked: searchRes.ranked.slice(0, RULES.topN),
@@ -191,18 +195,26 @@ export function ZipFinderTab({
 
       if (reqId !== explainReqIdRef.current) return;
 
-      if (!res.ok) {
-        setSummaryState({ status: "fallback", text: fallbackText });
-        return;
-      }
-
-      const body = (await res.json()) as {
+      const body = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         text?: string | null;
         guardPass?: boolean;
+        reason?: "daily_quota" | "busy" | "error";
+        error?: string;
       };
 
       if (reqId !== explainReqIdRef.current) return;
+
+      if (!res.ok) {
+        const notice =
+          body.reason === "daily_quota"
+            ? "The AI's daily free limit has been reached, so this is a rule-based summary. The form and all calculations still work."
+            : body.reason === "busy" || res.status === 429 || res.status === 503
+              ? "The AI is busy, showing a rule-based summary instead."
+              : undefined;
+        setSummaryState({ status: "fallback", text: fallbackText, notice });
+        return;
+      }
 
       if (body.ok && body.guardPass && typeof body.text === "string" && body.text.trim()) {
         const clientGuard = guardAIResponse(body.text.trim(), packet, { requireCitations: true });
@@ -252,7 +264,9 @@ export function ZipFinderTab({
 
       if (!res.ok || !body.parsed) {
         setParseError(
-          body.error || "Could not interpret your request right now. You can use the form below."
+          res.status === 400 && body.error
+            ? body.error
+            : "The AI is unavailable right now. Please use the form below."
         );
         return;
       }
@@ -294,7 +308,7 @@ export function ZipFinderTab({
         setParsedValidation(null);
       }
     } catch {
-      setParseError("Could not reach the server right now. You can still use the form below.");
+      setParseError("The AI is unavailable right now. Please use the form below.");
     } finally {
       setIsParsing(false);
     }
@@ -1018,9 +1032,16 @@ export function ZipFinderTab({
                   <span>Writing plain-language explanation...</span>
                 </div>
               ) : (
-                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 tabular-nums">
-                  {summaryState.text || templateExplain(result)}
-                </p>
+                <>
+                  {summaryState.status === "fallback" && summaryState.notice && (
+                    <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+                      {summaryState.notice}
+                    </p>
+                  )}
+                  <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 tabular-nums">
+                    {summaryState.text || stripRuleBasedHeader(templateExplain(result))}
+                  </p>
+                </>
               )}
             </div>
 

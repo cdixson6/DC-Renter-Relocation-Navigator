@@ -1,4 +1,5 @@
 import "dotenv/config";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,140 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 200;
+
+class MemoryTtlCache<T> {
+  private store = new Map<string, { value: T; expiresAt: number }>();
+
+  get(key: string): T | null {
+    const entry = this.store.get(key);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      this.store.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  set(key: string, value: T): void {
+    const now = Date.now();
+    if (this.store.size >= MAX_CACHE_ENTRIES) {
+      for (const [k, v] of this.store.entries()) {
+        if (now >= v.expiresAt) {
+          this.store.delete(k);
+        }
+      }
+      if (this.store.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = this.store.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.store.delete(oldestKey);
+        }
+      }
+    }
+    this.store.set(key, { value, expiresAt: now + CACHE_TTL_MS });
+  }
+}
+
+function sha256(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+const parseRequestCache = new MemoryTtlCache<{ parsed: ParsedUserRequest; model: string }>();
+const explainSearchCache = new MemoryTtlCache<{
+  ok: true;
+  text: string;
+  guardPass: true;
+  model: string;
+}>();
+
+type GeminiFailureReason = "daily_quota" | "busy" | "error";
+
+interface GeminiErrorInfo {
+  httpStatus: number;
+  upstreamStatus: number | string;
+  code: string | number;
+  message: string;
+  reason: GeminiFailureReason;
+  retryable: boolean;
+}
+
+function redactKeyLikeText(input: string): string {
+  return input
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[REDACTED]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
+    .replace(/((?:api[_-]?key|x-goog-api-key|key)\s*[:=]\s*["']?)[^\s"'&,}]+/gi, "$1[REDACTED]");
+}
+
+function inspectGeminiError(err: unknown): GeminiErrorInfo {
+  const errObj = (err && typeof err === "object" ? err : {}) as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  let upstreamStatus: number | string =
+    typeof errObj.status === "number" ? errObj.status : "unknown";
+  let code: string | number =
+    typeof errObj.code === "string" || typeof errObj.code === "number" ? errObj.code : "unknown";
+  const rawMessage =
+    typeof errObj.message === "string" ? errObj.message : String(err ?? "Unknown error");
+  let message = rawMessage;
+
+  try {
+    const parsed = JSON.parse(rawMessage) as {
+      error?: { code?: number; status?: string; message?: string };
+    };
+    if (parsed?.error) {
+      if (upstreamStatus === "unknown" && typeof parsed.error.code === "number") {
+        upstreamStatus = parsed.error.code;
+      }
+      if (typeof parsed.error.status === "string" && parsed.error.status) {
+        code = parsed.error.status;
+      } else if (code === "unknown" && typeof parsed.error.code === "number") {
+        code = parsed.error.code;
+      }
+      if (typeof parsed.error.message === "string" && parsed.error.message) {
+        message = parsed.error.message;
+      }
+    }
+  } catch {
+    // Plain-text error message; keep as-is for redaction.
+  }
+
+  const numericStatus = typeof upstreamStatus === "number" ? upstreamStatus : null;
+  const isDailyQuota =
+    numericStatus === 429 &&
+    /(?:per[\s-]*day|requests?\s+per\s+day|daily|PerDay)/i.test(rawMessage);
+
+  let reason: GeminiFailureReason = "error";
+  if (isDailyQuota) {
+    reason = "daily_quota";
+  } else if (numericStatus === 429 || numericStatus === 503) {
+    reason = "busy";
+  }
+
+  const retryable = numericStatus === 503 || (numericStatus === 429 && !isDailyQuota);
+  const httpStatus =
+    numericStatus !== null && numericStatus >= 400 && numericStatus <= 599 ? numericStatus : 502;
+
+  return {
+    httpStatus,
+    upstreamStatus,
+    code,
+    message,
+    reason,
+    retryable,
+  };
+}
+
+function logGeminiError(endpoint: string, err: unknown): GeminiErrorInfo {
+  const info = inspectGeminiError(err);
+  console.error(
+    `[gemini-error] endpoint=${endpoint} status=${info.upstreamStatus} code=${info.code} message=${redactKeyLikeText(info.message)}`
+  );
+  return info;
+}
+
 async function withRetry<T>(fn: () => Promise<T>, retries = 1): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -70,15 +205,11 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 1): Promise<T> {
       return await fn();
     } catch (err) {
       lastError = err;
-      const status =
-        typeof (err as { status?: unknown })?.status === "number"
-          ? (err as { status: number }).status
-          : 0;
-      const retryable = status === 429 || status >= 500 || status === 0;
-      if (!retryable || attempt === retries) {
+      const info = inspectGeminiError(err);
+      if (!info.retryable || attempt === retries) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
   }
   throw lastError;
@@ -335,7 +466,8 @@ async function startServer() {
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
-        error: "AI request parsing is unavailable because GEMINI_API_KEY is not configured.",
+        error: "The AI is unavailable right now. Please use the form below.",
+        reason: "error",
       });
       return;
     }
@@ -363,6 +495,16 @@ async function startServer() {
       }
     }
 
+    const normalizedText = rawText.toLowerCase().replace(/\s+/g, " ").trim();
+    const parseCacheKey = sha256(
+      `${normalizedText}\n${allowedWorkAreas.map((w) => w.id).join(",")}`
+    );
+    const cachedParse = parseRequestCache.get(parseCacheKey);
+    if (cachedParse) {
+      res.json(cachedParse);
+      return;
+    }
+
     const wrappedUserContent = `<<USER_REQUEST_DATA>>\n${rawText}\n<<END_USER_REQUEST_DATA>>`;
 
     try {
@@ -381,16 +523,23 @@ async function startServer() {
 
       const rawJsonText = (response.text ?? "").trim();
       if (!rawJsonText) {
-        res.status(502).json({ error: "Empty response from Gemini." });
+        res.status(502).json({
+          error: "The AI is unavailable right now. Please use the form below.",
+          reason: "error",
+        });
         return;
       }
 
       const rawParsed = JSON.parse(rawJsonText);
       const parsed = sanitizeParsedRequest(rawParsed, allowedWorkAreas);
-      res.json({ parsed, model: GEMINI_MODEL });
-    } catch {
-      res.status(502).json({
-        error: "Could not interpret the request right now. You can use the form directly below.",
+      const payload = { parsed, model: GEMINI_MODEL };
+      parseRequestCache.set(parseCacheKey, payload);
+      res.json(payload);
+    } catch (err) {
+      const info = logGeminiError("/api/parse-request", err);
+      res.status(info.httpStatus).json({
+        error: "The AI is unavailable right now. Please use the form below.",
+        reason: info.reason,
       });
     }
   });
@@ -415,7 +564,11 @@ async function startServer() {
 
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({ ok: false, error: "GEMINI_API_KEY is not configured." });
+      res.status(503).json({
+        ok: false,
+        reason: "error",
+        error: "GEMINI_API_KEY is not configured.",
+      });
       return;
     }
 
@@ -428,6 +581,13 @@ async function startServer() {
         ranked: packet.result.ranked.slice(0, RULES.topN),
       },
     };
+
+    const explainCacheKey = sha256(JSON.stringify(sanitizedPacket));
+    const cachedExplain = explainSearchCache.get(explainCacheKey);
+    if (cachedExplain) {
+      res.json(cachedExplain);
+      return;
+    }
 
     try {
       const response = await withRetry(() =>
@@ -458,14 +618,27 @@ async function startServer() {
         return;
       }
 
-      res.json({
-        ok: true,
+      const payload = {
+        ok: true as const,
         text: aiText,
-        guardPass: true,
+        guardPass: true as const,
         model: GEMINI_MODEL,
+      };
+      explainSearchCache.set(explainCacheKey, payload);
+      res.json(payload);
+    } catch (err) {
+      const info = logGeminiError("/api/explain-search", err);
+      const errorMessage =
+        info.reason === "daily_quota"
+          ? "The AI's daily free limit has been reached, so this is a rule-based summary. The form and all calculations still work."
+          : info.reason === "busy"
+            ? "The AI is busy, showing a rule-based summary instead."
+            : "Unable to generate AI explanation.";
+      res.status(info.httpStatus).json({
+        ok: false,
+        reason: info.reason,
+        error: errorMessage,
       });
-    } catch {
-      res.status(502).json({ ok: false, error: "Unable to generate AI explanation." });
     }
   });
 
