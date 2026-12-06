@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { Lock } from "lucide-react";
 import rawData from "../data/dc_rent_data.json";
-import { validateDataset } from "./engine";
+import { validateDataset, type BR, type IncomeRangeId } from "./engine";
 import type { AppDataset } from "./types";
 import { ADMIN_STORAGE_KEY } from "./utils/adminData";
 import { ZipFinderTab } from "./components/ZipFinderTab";
-import { RentCheckTab } from "./components/RentCheckTab";
+import { RentCheckTab, type RentCheckHandoff } from "./components/RentCheckTab";
 import { AboutSourcesTab } from "./components/AboutSourcesTab";
 import { AdminUploadModal } from "./components/AdminUploadModal";
 
@@ -36,6 +36,9 @@ function loadInitialAdminOverride(): AppDataset | null {
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>("finder");
   const [includeSuburbs, setIncludeSuburbs] = useState<boolean>(false);
+  const [bedrooms, setBedrooms] = useState<BR | null>(null);
+  const [incomeRange, setIncomeRange] = useState<IncomeRangeId | "">("");
+  const [rentHandoff, setRentHandoff] = useState<RentCheckHandoff | null>(null);
   const [adminOpen, setAdminOpen] = useState<boolean>(false);
   const [uploadedData, setUploadedData] = useState<AppDataset | null>(() =>
     loadInitialAdminOverride()
@@ -65,6 +68,21 @@ export default function App() {
   const bundledData = rawData as unknown as AppDataset;
   const data = uploadedData ?? bundledData;
   const { hudSafmr, acs, pulled } = data.meta.dataVintage;
+
+  function handleCheckRentForZip(zip: string, searchBedrooms: BR, isSuburb: boolean) {
+    const prevBedrooms = bedrooms;
+    if (isSuburb && !includeSuburbs) {
+      setIncludeSuburbs(true);
+    }
+    setBedrooms(searchBedrooms);
+    setRentHandoff((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      zip,
+      bedrooms: searchBedrooms,
+      prevBedrooms,
+    }));
+    setActiveTab("rent-check");
+  }
 
   function handleApplyDataset(nextData: AppDataset) {
     setUploadedData(nextData);
@@ -172,24 +190,45 @@ export default function App() {
       <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 sm:py-8">
         <div
           role="tabpanel"
-          id={`panel-${activeTab}`}
-          aria-labelledby={`tab-${activeTab}`}
+          id="panel-finder"
+          aria-labelledby="tab-finder"
+          hidden={activeTab !== "finder"}
         >
-          {activeTab === "finder" && (
-            <ZipFinderTab
-              data={data}
-              includeSuburbs={includeSuburbs}
-              onIncludeSuburbsChange={setIncludeSuburbs}
-            />
-          )}
-          {activeTab === "rent-check" && (
-            <RentCheckTab
-              data={data}
-              includeSuburbs={includeSuburbs}
-              onIncludeSuburbsChange={setIncludeSuburbs}
-            />
-          )}
-          {activeTab === "about" && <AboutSourcesTab data={data} />}
+          <ZipFinderTab
+            data={data}
+            includeSuburbs={includeSuburbs}
+            onIncludeSuburbsChange={setIncludeSuburbs}
+            bedrooms={bedrooms}
+            onBedroomsChange={setBedrooms}
+            incomeRange={incomeRange}
+            onIncomeRangeChange={setIncomeRange}
+            onCheckRentForZip={handleCheckRentForZip}
+          />
+        </div>
+        <div
+          role="tabpanel"
+          id="panel-rent-check"
+          aria-labelledby="tab-rent-check"
+          hidden={activeTab !== "rent-check"}
+        >
+          <RentCheckTab
+            data={data}
+            includeSuburbs={includeSuburbs}
+            onIncludeSuburbsChange={setIncludeSuburbs}
+            bedrooms={bedrooms}
+            onBedroomsChange={setBedrooms}
+            incomeRange={incomeRange}
+            onIncomeRangeChange={setIncomeRange}
+            handoff={rentHandoff}
+          />
+        </div>
+        <div
+          role="tabpanel"
+          id="panel-about"
+          aria-labelledby="tab-about"
+          hidden={activeTab !== "about"}
+        >
+          <AboutSourcesTab data={data} />
         </div>
       </main>
 

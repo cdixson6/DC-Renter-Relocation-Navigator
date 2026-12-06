@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertOctagon, ExternalLink, Info } from "lucide-react";
 import {
   checkRent,
@@ -11,10 +11,22 @@ import {
 import type { AppDataset } from "../types";
 import { YouDecideBox } from "./YouDecideBox";
 
+export interface RentCheckHandoff {
+  seq: number;
+  zip: string;
+  bedrooms: BR;
+  prevBedrooms: BR | null;
+}
+
 interface RentCheckTabProps {
   data: AppDataset;
   includeSuburbs: boolean;
   onIncludeSuburbsChange: (val: boolean) => void;
+  bedrooms: BR | null;
+  onBedroomsChange: (val: BR) => void;
+  incomeRange: IncomeRangeId | "";
+  onIncomeRangeChange: (val: IncomeRangeId | "") => void;
+  handoff: RentCheckHandoff | null;
 }
 
 const BEDROOM_OPTIONS: { value: BR; label: string }[] = [
@@ -145,17 +157,21 @@ export function RentCheckTab({
   data,
   includeSuburbs,
   onIncludeSuburbsChange,
+  bedrooms,
+  onBedroomsChange,
+  incomeRange,
+  onIncomeRangeChange,
+  handoff,
 }: RentCheckTabProps) {
   const [zip, setZip] = useState<string>("");
-  const [bedrooms, setBedrooms] = useState<BR | null>(null);
   const [rent, setRent] = useState<string>("");
   const [utilitiesIncluded, setUtilitiesIncluded] = useState<boolean>(false);
   const [utilitiesEstimate, setUtilitiesEstimate] = useState<string>("");
-  const [incomeRange, setIncomeRange] = useState<IncomeRangeId | "">("");
   const [listingText, setListingText] = useState<string>("");
 
   const [errors, setErrors] = useState<string[]>([]);
   const [result, setResult] = useState<RentCheckResult | null>(null);
+  const lastHandoffSeqRef = useRef<number>(0);
 
   // DC ZIPs first, suburban ZIPs only when suburbs toggle is on
   const availableZips = useMemo(() => {
@@ -164,6 +180,25 @@ export function RentCheckTab({
     const subs = data.neighborhoods.filter((n) => n.suburb);
     return [...dc, ...subs];
   }, [data.neighborhoods, includeSuburbs]);
+
+  // Apply handoff from "Check a rent in this ZIP" without auto-running the check
+  useEffect(() => {
+    if (!handoff || handoff.seq === lastHandoffSeqRef.current) return;
+    lastHandoffSeqRef.current = handoff.seq;
+
+    const zipChanged = handoff.zip !== zip;
+    const bedroomsChanged = handoff.bedrooms !== handoff.prevBedrooms;
+
+    setZip(handoff.zip);
+    if (zipChanged || bedroomsChanged) {
+      setRent("");
+      setUtilitiesIncluded(false);
+      setUtilitiesEstimate("");
+      setListingText("");
+      setErrors([]);
+      setResult(null);
+    }
+  }, [handoff, zip]);
 
   // Clear selected ZIP if suburbs are turned off and a suburban ZIP was selected
   useEffect(() => {
@@ -175,6 +210,17 @@ export function RentCheckTab({
       }
     }
   }, [includeSuburbs, zip, data.neighborhoods]);
+
+  // Never show an old rent check result next to different ZIP or bedroom selections
+  useEffect(() => {
+    setResult((prev) => {
+      if (!prev) return null;
+      if (prev.input.zip !== zip || prev.input.bedrooms !== bedrooms) {
+        return null;
+      }
+      return prev;
+    });
+  }, [zip, bedrooms]);
 
   // Re-evaluate displayed rent check if admin uploads updated data
   useEffect(() => {
@@ -235,6 +281,10 @@ export function RentCheckTab({
   }
 
   const scamLink = data.meta.resources.scams?.[0];
+  const visibleResult =
+    result && result.input.zip === zip && result.input.bedrooms === bedrooms
+      ? result
+      : null;
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
@@ -273,7 +323,10 @@ export function RentCheckTab({
             <select
               id="rent-zip"
               value={zip}
-              onChange={(e) => setZip(e.target.value)}
+              onChange={(e) => {
+                setZip(e.target.value);
+                setResult(null);
+              }}
               className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
             >
               <option value="">Select a ZIP code...</option>
@@ -305,7 +358,10 @@ export function RentCheckTab({
                       name="rent-bedrooms"
                       value={opt.value}
                       checked={selected}
-                      onChange={() => setBedrooms(opt.value)}
+                      onChange={() => {
+                        onBedroomsChange(opt.value);
+                        setResult(null);
+                      }}
                       className="sr-only"
                     />
                     <span>{opt.label}</span>
@@ -379,7 +435,7 @@ export function RentCheckTab({
             <select
               id="rent-income"
               value={incomeRange}
-              onChange={(e) => setIncomeRange(e.target.value as IncomeRangeId | "")}
+              onChange={(e) => onIncomeRangeChange(e.target.value as IncomeRangeId | "")}
               className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
             >
               <option value="">Blank (skip affordability check)</option>
@@ -445,7 +501,7 @@ export function RentCheckTab({
           </div>
         )}
 
-        {!result && errors.length === 0 && (
+        {!visibleResult && errors.length === 0 && (
           <div className="rounded-lg border border-slate-200 bg-white p-8 text-center sm:p-10">
             <h3 className="text-lg font-bold text-slate-900">No rent checked yet</h3>
             <p className="mx-auto mt-2 max-w-lg text-base leading-relaxed text-slate-600">
@@ -455,86 +511,86 @@ export function RentCheckTab({
           </div>
         )}
 
-        {result && (
+        {visibleResult && (
           <>
             {/* Main comparison card */}
             <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">
-                    ZIP {result.input.zip} — {result.zipLabel}
+                    ZIP {visibleResult.input.zip} — {visibleResult.zipLabel}
                   </h2>
                   <p className="mt-0.5 text-sm text-slate-600">
-                    {result.input.bedrooms === 0 ? "Studio" : `${result.input.bedrooms} BR`} ·{" "}
-                    Asking rent {money(result.input.rent)}/mo
-                    {result.input.utilitiesIncluded
+                    {visibleResult.input.bedrooms === 0 ? "Studio" : `${visibleResult.input.bedrooms} BR`} ·{" "}
+                    Asking rent {money(visibleResult.input.rent)}/mo
+                    {visibleResult.input.utilitiesIncluded
                       ? " (utilities included)"
-                      : result.input.utilitiesEstimate != null
-                        ? ` + ${money(result.input.utilitiesEstimate)} utilities`
+                      : visibleResult.input.utilitiesEstimate != null
+                        ? ` + ${money(visibleResult.input.utilitiesEstimate)} utilities`
                         : " (utilities not included)"}
                   </p>
                 </div>
 
                 <span
                   className={`inline-flex items-center rounded-md border px-3 py-1 text-sm font-semibold whitespace-nowrap ${
-                    VERDICT_STYLES[result.verdict].badgeClass
+                    VERDICT_STYLES[visibleResult.verdict].badgeClass
                   }`}
                 >
-                  {VERDICT_STYLES[result.verdict].pill}
+                  {VERDICT_STYLES[visibleResult.verdict].pill}
                 </span>
               </div>
 
-              <p className="text-base font-medium text-slate-900">{result.verdictText}</p>
+              <p className="text-base font-medium text-slate-900">{visibleResult.verdictText}</p>
 
               {/* Key metrics strip */}
               <div className="grid grid-cols-1 gap-4 border-y border-slate-200 py-4 sm:grid-cols-3 tabular-nums">
                 <div>
                   <div className="text-xs font-medium text-slate-500">Compared to midpoint</div>
                   <div className="mt-1 text-lg font-bold text-slate-900">
-                    {formatSignedPct(result.pctVsMidpoint)} vs the midpoint{" "}
-                    {money(result.benchmark.expected)}
+                    {formatSignedPct(visibleResult.pctVsMidpoint)} vs the midpoint{" "}
+                    {money(visibleResult.benchmark.expected)}
                   </div>
                 </div>
                 <div>
                   <div className="text-xs font-medium text-slate-500">Comparison basis</div>
                   <div className="mt-1 text-lg font-bold text-slate-900">
-                    {result.comparison} ({money(result.comparedRent)}/mo)
+                    {visibleResult.comparison} ({money(visibleResult.comparedRent)}/mo)
                   </div>
                 </div>
                 <div>
                   <div className="text-xs font-medium text-slate-500">Income share</div>
                   <div className="mt-1 text-lg font-bold text-slate-900">
-                    {result.affordability
-                      ? `${result.affordability.text} (${result.affordability.status})`
+                    {visibleResult.affordability
+                      ? `${visibleResult.affordability.text} (${visibleResult.affordability.status})`
                       : "Not provided"}
                   </div>
                 </div>
               </div>
 
               {/* Horizontal range bar */}
-              <BenchmarkRangeBar result={result} />
+              <BenchmarkRangeBar result={visibleResult} />
 
               {/* Census detail & citations */}
               <div className="space-y-2 text-sm text-slate-600">
-                {result.benchmark.acs !== null && (
+                {visibleResult.benchmark.acs !== null && (
                   <p className="tabular-nums">
-                    Census median gross rent: {money(result.benchmark.acs)}
-                    {result.benchmark.acsMoe != null
-                      ? ` ± ${money(result.benchmark.acsMoe)}`
+                    Census median gross rent: {money(visibleResult.benchmark.acs)}
+                    {visibleResult.benchmark.acsMoe != null
+                      ? ` ± ${money(visibleResult.benchmark.acsMoe)}`
                       : ""}{" "}
-                    · HUD SAFMR: {money(result.benchmark.safmr)}
+                    · HUD SAFMR: {money(visibleResult.benchmark.safmr)}
                   </p>
                 )}
-                {result.benchmark.notes.length > 0 && (
+                {visibleResult.benchmark.notes.length > 0 && (
                   <ul className="list-disc pl-5 space-y-1 text-sm text-slate-600">
-                    {result.benchmark.notes.map((n) => (
+                    {visibleResult.benchmark.notes.map((n) => (
                       <li key={n}>{n}</li>
                     ))}
                   </ul>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   <span className="text-xs font-medium text-slate-500 mr-1">Citations:</span>
-                  {result.citations.map((cit) => (
+                  {visibleResult.citations.map((cit) => (
                     <span
                       key={cit}
                       className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700"
@@ -547,9 +603,9 @@ export function RentCheckTab({
             </div>
 
             {/* Cautions as grey callouts */}
-            {result.cautions.length > 0 && (
+            {visibleResult.cautions.length > 0 && (
               <div className="space-y-2">
-                {result.cautions.map((caution) => (
+                {visibleResult.cautions.map((caution) => (
                   <div
                     key={caution}
                     className="flex items-start gap-2.5 rounded-lg border border-slate-300 bg-slate-100 p-4 text-sm leading-relaxed text-slate-800"
@@ -562,13 +618,13 @@ export function RentCheckTab({
             )}
 
             {/* Red flags as red callouts + FTC scam link */}
-            {result.redFlags.length > 0 && (
+            {visibleResult.redFlags.length > 0 && (
               <div
                 role="alert"
                 className="space-y-3 rounded-lg border border-red-300 bg-red-50 p-4 text-red-950"
               >
                 <div className="space-y-2">
-                  {result.redFlags.map((flag) => (
+                  {visibleResult.redFlags.map((flag) => (
                     <div key={flag} className="flex items-start gap-2.5 text-sm leading-relaxed">
                       <AlertOctagon
                         className="mt-0.5 h-4 w-4 shrink-0 text-red-700"
@@ -595,13 +651,13 @@ export function RentCheckTab({
             )}
 
             {/* Listing text shown in a grey quote box */}
-            {result.listingText && (
+            {visibleResult.listingText && (
               <div className="rounded-lg border border-slate-200 bg-slate-100 p-4">
                 <div className="text-xs font-semibold text-slate-700">
                   Listing text (treated as data)
                 </div>
                 <blockquote className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
-                  {result.listingText}
+                  {visibleResult.listingText}
                 </blockquote>
               </div>
             )}

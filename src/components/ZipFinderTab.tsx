@@ -23,6 +23,11 @@ interface ZipFinderTabProps {
   data: AppDataset;
   includeSuburbs: boolean;
   onIncludeSuburbsChange: (val: boolean) => void;
+  bedrooms: BR | null;
+  onBedroomsChange: (val: BR) => void;
+  incomeRange: IncomeRangeId | "";
+  onIncomeRangeChange: (val: IncomeRangeId | "") => void;
+  onCheckRentForZip: (zip: string, searchBedrooms: BR, isSuburb: boolean) => void;
 }
 
 const BEDROOM_OPTIONS: { value: BR; label: string }[] = [
@@ -67,11 +72,14 @@ export function ZipFinderTab({
   data,
   includeSuburbs,
   onIncludeSuburbsChange,
+  bedrooms,
+  onBedroomsChange,
+  incomeRange,
+  onIncomeRangeChange,
+  onCheckRentForZip,
 }: ZipFinderTabProps) {
   const [budgetMax, setBudgetMax] = useState<string>("");
-  const [bedrooms, setBedrooms] = useState<BR | null>(null);
   const [workArea, setWorkArea] = useState<string>("");
-  const [incomeRange, setIncomeRange] = useState<IncomeRangeId | "">("");
   const [maxDistanceBand, setMaxDistanceBand] = useState<string>("");
   const [priority, setPriority] = useState<Priority>("balanced");
 
@@ -173,7 +181,7 @@ export function ZipFinderTab({
                       name="finder-bedrooms"
                       value={opt.value}
                       checked={selected}
-                      onChange={() => setBedrooms(opt.value)}
+                      onChange={() => onBedroomsChange(opt.value)}
                       className="sr-only"
                     />
                     <span>{opt.label}</span>
@@ -200,7 +208,7 @@ export function ZipFinderTab({
             <select
               id="finder-income"
               value={incomeRange}
-              onChange={(e) => setIncomeRange(e.target.value as IncomeRangeId | "")}
+              onChange={(e) => onIncomeRangeChange(e.target.value as IncomeRangeId | "")}
               className="w-full min-h-[44px] rounded-md border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
             >
               <option value="">Blank (skip affordability check)</option>
@@ -512,6 +520,21 @@ export function ZipFinderTab({
                                       </span>
                                     ))}
                                   </div>
+                                  <div className="pt-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onCheckRentForZip(
+                                          row.zip,
+                                          result.filters.bedrooms,
+                                          row.suburb
+                                        )
+                                      }
+                                      className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+                                    >
+                                      Check a rent in this ZIP
+                                    </button>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
@@ -621,6 +644,21 @@ export function ZipFinderTab({
                                 {cit}
                               </span>
                             ))}
+                          </div>
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onCheckRentForZip(
+                                  row.zip,
+                                  result.filters.bedrooms,
+                                  row.suburb
+                                )
+                              }
+                              className="inline-flex w-full sm:w-auto min-h-[40px] items-center justify-center rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+                            >
+                              Check a rent in this ZIP
+                            </button>
                           </div>
                         </div>
                       )}
