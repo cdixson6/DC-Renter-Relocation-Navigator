@@ -5,6 +5,7 @@ import { validateDataset, type BR, type IncomeRangeId } from "./engine";
 import type { AppDataset } from "./types";
 import { ADMIN_STORAGE_KEY } from "./utils/adminData";
 import { ZipFinderTab } from "./components/ZipFinderTab";
+import { type OpenInRentCheckPayload } from "./components/InlineZipRentCheck";
 import { RentCheckTab, type RentCheckHandoff } from "./components/RentCheckTab";
 import { AboutSourcesTab } from "./components/AboutSourcesTab";
 import { AdminUploadModal } from "./components/AdminUploadModal";
@@ -69,17 +70,25 @@ export default function App() {
   const data = uploadedData ?? bundledData;
   const { hudSafmr, acs, pulled } = data.meta.dataVintage;
 
-  function handleCheckRentForZip(zip: string, searchBedrooms: BR, isSuburb: boolean) {
+  function handleOpenInRentCheck(payload: OpenInRentCheckPayload) {
     const prevBedrooms = bedrooms;
-    if (isSuburb && !includeSuburbs) {
+    if (payload.isSuburb && !includeSuburbs) {
       setIncludeSuburbs(true);
     }
-    setBedrooms(searchBedrooms);
+    setBedrooms(payload.bedrooms);
+    if (payload.incomeRange !== null) {
+      setIncomeRange(payload.incomeRange);
+    }
     setRentHandoff((prev) => ({
       seq: (prev?.seq ?? 0) + 1,
-      zip,
-      bedrooms: searchBedrooms,
+      zip: payload.zip,
+      bedrooms: payload.bedrooms,
       prevBedrooms,
+      rent: payload.rent,
+      utilitiesIncluded: payload.utilitiesIncluded,
+      utilitiesEstimate: payload.utilitiesEstimate,
+      listingText: payload.listingText,
+      carriedResult: payload.carriedResult,
     }));
     setActiveTab("rent-check");
   }
@@ -202,7 +211,7 @@ export default function App() {
             onBedroomsChange={setBedrooms}
             incomeRange={incomeRange}
             onIncomeRangeChange={setIncomeRange}
-            onCheckRentForZip={handleCheckRentForZip}
+            onOpenInRentCheck={handleOpenInRentCheck}
           />
         </div>
         <div

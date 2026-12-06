@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, Info } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, ChevronDown, ChevronRight, Info, Loader2 } from "lucide-react";
 import {
   DISTANCE_BANDS,
   INCOME_RANGES,
   RULES,
+  checkRent,
+  factsPacket,
+  guardAIResponse,
   money,
   search,
   templateExplain,
@@ -15,10 +18,23 @@ import {
   type SearchResult,
   type Validation,
 } from "../engine";
-import type { AppDataset } from "../types";
+import type { AppDataset, ParsedUserRequest } from "../types";
+import { AssistantResponsePanel } from "./AssistantResponsePanel";
+import {
+  createEmptyInlineRentCheckState,
+  InlineZipRentCheck,
+  type InlineRentCheckState,
+  type OpenInRentCheckPayload,
+} from "./InlineZipRentCheck";
 import { MetroLines } from "./MetroLines";
 import { WorkAreaCombobox } from "./WorkAreaCombobox";
 import { YouDecideBox } from "./YouDecideBox";
+
+type SummaryState =
+  | { status: "idle"; text: string }
+  | { status: "loading"; text: string }
+  | { status: "ai"; text: string }
+  | { status: "fallback"; text: string };
 
 interface ZipFinderTabProps {
   data: AppDataset;
@@ -28,7 +44,7 @@ interface ZipFinderTabProps {
   onBedroomsChange: (val: BR) => void;
   incomeRange: IncomeRangeId | "";
   onIncomeRangeChange: (val: IncomeRangeId | "") => void;
-  onCheckRentForZip: (zip: string, searchBedrooms: BR, isSuburb: boolean) => void;
+  onOpenInRentCheck: (payload: OpenInRentCheckPayload) => void;
 }
 
 const BEDROOM_OPTIONS: { value: BR; label: string }[] = [
@@ -84,8 +100,15 @@ export function ZipFinderTab({
   onBedroomsChange,
   incomeRange,
   onIncomeRangeChange,
-  onCheckRentForZip,
+  onOpenInRentCheck,
 }: ZipFinderTabProps) {
+  const [promptText, setPromptText] = useState<string>("");
+  const [isParsing, setIsParsing] = useState<boolean>(false);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [parsedRequest, setParsedRequest] = useState<ParsedUserRequest | null>(null);
+  const [parsedValidation, setParsedValidation] = useState<Validation | null>(null);
+  const [lastParsedPrompt, setLastParsedPrompt] = useState<string>("");
+
   const [budgetMax, setBudgetMax] = useState<string>("");
   const [workArea, setWorkArea] = useState<string>("");
   const [maxDistanceBand, setMaxDistanceBand] = useState<string>("");
@@ -93,20 +116,189 @@ export function ZipFinderTab({
 
   const [validation, setValidation] = useState<Validation | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
+  const [summaryState, setSummaryState] = useState<SummaryState>({ status: "idle", text: "" });
   const [showAllMatches, setShowAllMatches] = useState(false);
   const [expandedZips, setExpandedZips] = useState<Record<string, boolean>>({});
+  const [inlineChecks, setInlineChecks] = useState<Record<string, InlineRentCheckState>>({});
   const [excludedOpen, setExcludedOpen] = useState(false);
+
+  const explainReqIdRef = useRef<number>(0);
+  const explainAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      explainAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     setResult((prev) => {
       if (!prev) return null;
       const check = validateFilters(data, prev.filters);
-      if (!check.ok || !check.filters) return null;
-      return search(data, check.filters);
+      if (!check.ok || !check.filters) {
+        setSummaryState({ status: "idle", text: "" });
+        return null;
+      }
+      const nextRes = search(data, check.filters);
+      explainAbortRef.current?.abort();
+      setSummaryState({ status: "fallback", text: templateExplain(nextRes) });
+      return nextRes;
+    });
+
+    setInlineChecks((prev) => {
+      const entries = Object.entries(prev);
+      if (entries.length === 0) return prev;
+      const next: Record<string, InlineRentCheckState> = {};
+      for (const [zipKey, st] of entries) {
+        if (!st.result) {
+          next[zipKey] = st;
+          continue;
+        }
+        try {
+          next[zipKey] = { ...st, result: checkRent(data, st.result.input) };
+        } catch {
+          next[zipKey] = { ...st, result: null };
+        }
+      }
+      return next;
     });
   }, [data]);
 
   const selectableDistanceBands = DISTANCE_BANDS.filter((b) => Number.isFinite(b.maxMiles));
+
+  async function requestExplanation(searchRes: SearchResult, question: string) {
+    explainAbortRef.current?.abort();
+    const controller = new AbortController();
+    explainAbortRef.current = controller;
+    const reqId = ++explainReqIdRef.current;
+
+    const fallbackText = templateExplain(searchRes);
+    const top5Result: SearchResult = {
+      ...searchRes,
+      ranked: searchRes.ranked.slice(0, RULES.topN),
+    };
+    const packet = factsPacket(data, question, top5Result);
+
+    setSummaryState({ status: "loading", text: fallbackText });
+
+    try {
+      const res = await fetch("/api/explain-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packet }),
+        signal: controller.signal,
+      });
+
+      if (reqId !== explainReqIdRef.current) return;
+
+      if (!res.ok) {
+        setSummaryState({ status: "fallback", text: fallbackText });
+        return;
+      }
+
+      const body = (await res.json()) as {
+        ok?: boolean;
+        text?: string | null;
+        guardPass?: boolean;
+      };
+
+      if (reqId !== explainReqIdRef.current) return;
+
+      if (body.ok && body.guardPass && typeof body.text === "string" && body.text.trim()) {
+        const clientGuard = guardAIResponse(body.text.trim(), packet, { requireCitations: true });
+        if (clientGuard.pass) {
+          setSummaryState({ status: "ai", text: body.text.trim() });
+          return;
+        }
+      }
+
+      setSummaryState({ status: "fallback", text: fallbackText });
+    } catch (err) {
+      if (controller.signal.aborted || reqId !== explainReqIdRef.current) return;
+      void err;
+      setSummaryState({ status: "fallback", text: fallbackText });
+    }
+  }
+
+  async function handleParseRequest(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = promptText.trim();
+    if (!trimmed) {
+      setParseError("Enter a short description of what you're looking for.");
+      return;
+    }
+
+    setIsParsing(true);
+    setParseError(null);
+
+    try {
+      const res = await fetch("/api/parse-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: trimmed,
+          workAreas: data.workAreas.map((w) => ({
+            id: w.id,
+            name: w.name,
+            kind: w.kind,
+          })),
+        }),
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        parsed?: ParsedUserRequest;
+        error?: string;
+      };
+
+      if (!res.ok || !body.parsed) {
+        setParseError(
+          body.error || "Could not interpret your request right now. You can use the form below."
+        );
+        return;
+      }
+
+      const parsed = body.parsed;
+      setParsedRequest(parsed);
+      setLastParsedPrompt(trimmed);
+
+      if (parsed.intent === "zip_search") {
+        const f = parsed.filters;
+        if (f.budgetMax != null) {
+          setBudgetMax(String(f.budgetMax));
+        }
+        if (f.bedrooms != null && [0, 1, 2, 3].includes(f.bedrooms)) {
+          onBedroomsChange(f.bedrooms as BR);
+        }
+        if (f.workArea && data.workAreas.some((w) => w.id === f.workArea)) {
+          setWorkArea(f.workArea);
+        }
+        if (f.incomeRange && f.incomeRange in INCOME_RANGES) {
+          onIncomeRangeChange(f.incomeRange as IncomeRangeId);
+        }
+        if (f.maxDistanceBand != null && [1, 2, 3].includes(f.maxDistanceBand)) {
+          setMaxDistanceBand(String(f.maxDistanceBand));
+        } else if (f.maxDistanceBand === 4) {
+          setMaxDistanceBand("");
+        }
+        if (f.priority === "balanced" || f.priority === "cost" || f.priority === "distance") {
+          setPriority(f.priority);
+        }
+        if (f.includeSuburbs !== null) {
+          onIncludeSuburbsChange(f.includeSuburbs);
+        }
+
+        const check = validateFilters(data, f);
+        setParsedValidation(check);
+        setValidation(null);
+      } else {
+        setParsedValidation(null);
+      }
+    } catch {
+      setParseError("Could not reach the server right now. You can still use the form below.");
+    } finally {
+      setIsParsing(false);
+    }
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -124,8 +316,11 @@ export function ZipFinderTab({
     setValidation(check);
 
     if (!check.ok || !check.filters) {
+      explainAbortRef.current?.abort();
       setResult(null);
+      setSummaryState({ status: "idle", text: "" });
       setShowAllMatches(false);
+      setInlineChecks({});
       return;
     }
 
@@ -133,11 +328,41 @@ export function ZipFinderTab({
     setResult(searchRes);
     setShowAllMatches(false);
     setExpandedZips({});
+    setInlineChecks({});
     setExcludedOpen(false);
+
+    const brText = check.filters.bedrooms === 0 ? "studio" : `${check.filters.bedrooms}BR`;
+    const question =
+      lastParsedPrompt ||
+      `Find ${brText} ZIP codes near ${searchRes.workArea.name} up to ${money(check.filters.budgetMax)}/mo.`;
+    void requestExplanation(searchRes, question);
   }
 
   function toggleRow(zip: string) {
     setExpandedZips((prev) => ({ ...prev, [zip]: !prev[zip] }));
+  }
+
+  function toggleInlineCheck(zip: string) {
+    setInlineChecks((prev) => {
+      const current = prev[zip] ?? createEmptyInlineRentCheckState(false);
+      return {
+        ...prev,
+        [zip]: { ...current, open: !current.open },
+      };
+    });
+  }
+
+  function updateInlineCheck(
+    zip: string,
+    updater: (prev: InlineRentCheckState) => InlineRentCheckState
+  ) {
+    setInlineChecks((prev) => {
+      const current = prev[zip] ?? createEmptyInlineRentCheckState(true);
+      return {
+        ...prev,
+        [zip]: updater(current),
+      };
+    });
   }
 
   const totalMatches = result?.ranked.length ?? 0;
@@ -159,6 +384,42 @@ export function ZipFinderTab({
         <p className="mt-1 text-sm text-slate-600">
           Compare DC ZIP codes against public HUD and Census benchmarks.
         </p>
+
+        {/* Natural-language request box */}
+        <form
+          onSubmit={handleParseRequest}
+          noValidate
+          className="mt-5 pb-5 border-b border-slate-200 space-y-2.5"
+        >
+          <label htmlFor="nl-request" className="block text-sm font-semibold text-slate-800">
+            Describe what you&apos;re looking for
+          </label>
+          <textarea
+            id="nl-request"
+            rows={3}
+            maxLength={1000}
+            value={promptText}
+            onChange={(e) => {
+              setPromptText(e.target.value);
+              if (parseError) setParseError(null);
+            }}
+            placeholder="e.g., 1BR under $2,400 near Dupont Circle, or ask about a DC ZIP or rent affordability"
+            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+          />
+          {parseError && (
+            <p role="alert" className="text-xs font-medium text-red-700">
+              {parseError}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={isParsing}
+            className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+          >
+            {isParsing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+            <span>{isParsing ? "Understanding request..." : "Fill from description"}</span>
+          </button>
+        </form>
 
         <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
           {/* Monthly budget max */}
@@ -316,6 +577,19 @@ export function ZipFinderTab({
 
       {/* Right column: Validation & Results */}
       <section aria-label="Search results" className="lg:col-span-8 space-y-5">
+        {/* Parsed request / deterministic intent panel */}
+        {parsedRequest && (
+          <AssistantResponsePanel
+            data={data}
+            parsed={parsedRequest}
+            searchValidation={parsedValidation}
+            onDismiss={() => {
+              setParsedRequest(null);
+              setParsedValidation(null);
+            }}
+          />
+        )}
+
         {/* Validation issues checklist */}
         {validation && !validation.ok && (
           <div
@@ -354,7 +628,7 @@ export function ZipFinderTab({
         )}
 
         {/* Empty state before valid search */}
-        {!result && (!validation || validation.ok) && (
+        {!result && !parsedRequest && (!validation || validation.ok) && (
           <div className="rounded-lg border border-slate-200 bg-white p-8 text-center sm:p-10">
             <h3 className="text-lg font-bold text-slate-900">No search run yet</h3>
             <p className="mx-auto mt-2 max-w-lg text-base leading-relaxed text-slate-600">
@@ -545,17 +819,25 @@ export function ZipFinderTab({
                                   <div className="pt-1">
                                     <button
                                       type="button"
-                                      onClick={() =>
-                                        onCheckRentForZip(
-                                          row.zip,
-                                          result.filters.bedrooms,
-                                          row.suburb
-                                        )
-                                      }
+                                      onClick={() => toggleInlineCheck(row.zip)}
+                                      aria-expanded={!!inlineChecks[row.zip]?.open}
                                       className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
                                     >
                                       Check a rent in this ZIP
                                     </button>
+                                    {inlineChecks[row.zip]?.open && (
+                                      <InlineZipRentCheck
+                                        data={data}
+                                        zip={row.zip}
+                                        isSuburb={row.suburb}
+                                        bedrooms={result.filters.bedrooms}
+                                        incomeRange={result.filters.incomeRange}
+                                        idPrefix="desktop"
+                                        state={inlineChecks[row.zip]}
+                                        onUpdate={(updater) => updateInlineCheck(row.zip, updater)}
+                                        onOpenInRentCheck={onOpenInRentCheck}
+                                      />
+                                    )}
                                   </div>
                                 </div>
                               </td>
@@ -670,17 +952,25 @@ export function ZipFinderTab({
                           <div className="pt-1">
                             <button
                               type="button"
-                              onClick={() =>
-                                onCheckRentForZip(
-                                  row.zip,
-                                  result.filters.bedrooms,
-                                  row.suburb
-                                )
-                              }
+                              onClick={() => toggleInlineCheck(row.zip)}
+                              aria-expanded={!!inlineChecks[row.zip]?.open}
                               className="inline-flex w-full sm:w-auto min-h-[40px] items-center justify-center rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
                             >
                               Check a rent in this ZIP
                             </button>
+                            {inlineChecks[row.zip]?.open && (
+                              <InlineZipRentCheck
+                                data={data}
+                                zip={row.zip}
+                                isSuburb={row.suburb}
+                                bedrooms={result.filters.bedrooms}
+                                incomeRange={result.filters.incomeRange}
+                                idPrefix="mobile"
+                                state={inlineChecks[row.zip]}
+                                onUpdate={(updater) => updateInlineCheck(row.zip, updater)}
+                                onOpenInRentCheck={onOpenInRentCheck}
+                              />
+                            )}
                           </div>
                         </div>
                       )}
@@ -711,10 +1001,27 @@ export function ZipFinderTab({
 
             {/* Summary card */}
             <div className="rounded-lg border border-slate-200 bg-white p-5">
-              <h3 className="text-base font-bold text-slate-900">Summary</h3>
-              <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 tabular-nums">
-                {templateExplain(result)}
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-base font-bold text-slate-900">
+                  {summaryState.status === "fallback" ? "Rule-based summary" : "Summary"}
+                </h3>
+                {summaryState.status === "ai" && (
+                  <span className="text-xs text-slate-500">
+                    Plain-language explanation · verified against computed figures
+                  </span>
+                )}
+              </div>
+
+              {summaryState.status === "loading" ? (
+                <div className="mt-2.5 flex items-center gap-2 text-sm text-slate-600">
+                  <Loader2 className="h-4 w-4 animate-spin text-teal-700" aria-hidden="true" />
+                  <span>Writing plain-language explanation...</span>
+                </div>
+              ) : (
+                <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-700 tabular-nums">
+                  {summaryState.text || templateExplain(result)}
+                </p>
+              )}
             </div>
 
             {/* Collapsible Excluded (n) list */}
