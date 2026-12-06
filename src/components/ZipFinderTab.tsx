@@ -112,6 +112,8 @@ export function ZipFinderTab({
   const [parsedRequest, setParsedRequest] = useState<ParsedUserRequest | null>(null);
   const [parsedValidation, setParsedValidation] = useState<Validation | null>(null);
   const [lastParsedPrompt, setLastParsedPrompt] = useState<string>("");
+  const [answerSeq, setAnswerSeq] = useState<number>(0);
+  const [criteriaCollapsed, setCriteriaCollapsed] = useState<boolean>(false);
 
   const [budgetMax, setBudgetMax] = useState<string>("");
   const [workArea, setWorkArea] = useState<string>("");
@@ -128,12 +130,19 @@ export function ZipFinderTab({
 
   const explainReqIdRef = useRef<number>(0);
   const explainAbortRef = useRef<AbortController | null>(null);
+  const answerAreaRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
       explainAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (answerSeq > 0 && parsedRequest) {
+      answerAreaRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [answerSeq, parsedRequest]);
 
   useEffect(() => {
     setResult((prev) => {
@@ -274,36 +283,49 @@ export function ZipFinderTab({
       const parsed = body.parsed;
       setParsedRequest(parsed);
       setLastParsedPrompt(trimmed);
+      setAnswerSeq((n) => n + 1);
 
       if (parsed.intent === "zip_search") {
         const f = parsed.filters;
+        let filledAny = false;
         if (f.budgetMax != null) {
           setBudgetMax(String(f.budgetMax));
+          filledAny = true;
         }
         if (f.bedrooms != null && [0, 1, 2, 3].includes(f.bedrooms)) {
           onBedroomsChange(f.bedrooms as BR);
+          filledAny = true;
         }
         if (f.workArea && data.workAreas.some((w) => w.id === f.workArea)) {
           setWorkArea(f.workArea);
+          filledAny = true;
         }
         if (f.incomeRange && f.incomeRange in INCOME_RANGES) {
           onIncomeRangeChange(f.incomeRange as IncomeRangeId);
+          filledAny = true;
         }
         if (f.maxDistanceBand != null && [1, 2, 3].includes(f.maxDistanceBand)) {
           setMaxDistanceBand(String(f.maxDistanceBand));
+          filledAny = true;
         } else if (f.maxDistanceBand === 4) {
           setMaxDistanceBand("");
+          filledAny = true;
         }
         if (f.priority === "balanced" || f.priority === "cost" || f.priority === "distance") {
           setPriority(f.priority);
+          filledAny = true;
         }
         if (f.includeSuburbs !== null) {
           onIncludeSuburbsChange(f.includeSuburbs);
+          filledAny = true;
         }
 
         const check = validateFilters(data, f);
         setParsedValidation(check);
         setValidation(null);
+        if (filledAny) {
+          setCriteriaCollapsed(true);
+        }
       } else {
         setParsedValidation(null);
       }
@@ -314,8 +336,15 @@ export function ZipFinderTab({
     }
   }
 
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  function handleClearRequest() {
+    setPromptText("");
+    setParseError(null);
+    setParsedRequest(null);
+    setParsedValidation(null);
+    setLastParsedPrompt("");
+  }
+
+  function runSearch() {
     const raw = {
       budgetMax: budgetMax.trim() === "" ? null : Number(budgetMax),
       bedrooms: bedrooms,
@@ -330,6 +359,7 @@ export function ZipFinderTab({
     setValidation(check);
 
     if (!check.ok || !check.filters) {
+      setCriteriaCollapsed(false);
       explainAbortRef.current?.abort();
       setResult(null);
       setSummaryState({ status: "idle", text: "" });
@@ -350,6 +380,11 @@ export function ZipFinderTab({
       lastParsedPrompt ||
       `Find ${brText} ZIP codes near ${searchRes.workArea.name} up to ${money(check.filters.budgetMax)}/mo.`;
     void requestExplanation(searchRes, question);
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    runSearch();
   }
 
   function toggleRow(zip: string) {
@@ -387,55 +422,143 @@ export function ZipFinderTab({
     : [];
   const hasMoreMatches = totalMatches > RULES.topN;
 
+  const parsedBudgetNum = budgetMax.trim() === "" ? null : Number(budgetMax);
+  const budgetSummary =
+    parsedBudgetNum != null && Number.isFinite(parsedBudgetNum) && parsedBudgetNum > 0
+      ? `${money(parsedBudgetNum)}/mo max`
+      : "No budget set";
+  const bedroomsSummary =
+    bedrooms === 0 ? "Studio" : bedrooms != null ? `${bedrooms} BR` : "Bedrooms not set";
+  const workAreaSummary =
+    data.workAreas.find((w) => w.id === workArea)?.name ?? "Work area not set";
+
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-      {/* Left column: Search Form */}
-      <section
-        aria-label="Search criteria"
-        className="lg:col-span-4 rounded-lg border border-slate-200 bg-white p-5 sm:p-6"
-      >
-        <h2 className="text-lg font-bold text-slate-900">Your housing criteria</h2>
-        <p className="mt-1 text-sm text-slate-600">
-          Compare DC ZIP codes against public HUD and Census benchmarks.
-        </p>
-
-        {/* Natural-language request box */}
-        <form
-          onSubmit={handleParseRequest}
-          noValidate
-          className="mt-5 pb-5 border-b border-slate-200 space-y-2.5"
+    <div className="space-y-6 min-w-0">
+      {/* 1. Request bar & 2. Answer area (always full width) */}
+      <div className="min-w-0">
+        <section
+          aria-label="Describe your housing request"
+          className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6 min-w-0"
         >
-          <label htmlFor="nl-request" className="block text-sm font-semibold text-slate-800">
-            Describe what you&apos;re looking for
-          </label>
-          <textarea
-            id="nl-request"
-            rows={3}
-            maxLength={1000}
-            value={promptText}
-            onChange={(e) => {
-              setPromptText(e.target.value);
-              if (parseError) setParseError(null);
-            }}
-            placeholder="e.g., 1BR under $2,400 near Dupont Circle, or ask about a DC ZIP or rent affordability"
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
-          />
-          {parseError && (
-            <p role="alert" className="text-xs font-medium text-red-700">
-              {parseError}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={isParsing}
-            className="inline-flex w-full min-h-[40px] items-center justify-center gap-2 rounded-md border border-teal-700 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
-          >
-            {isParsing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-            <span>{isParsing ? "Understanding request..." : "Fill from description"}</span>
-          </button>
-        </form>
+          <form onSubmit={handleParseRequest} noValidate className="space-y-3">
+            <label htmlFor="nl-request" className="block text-sm font-semibold text-slate-800">
+              Describe what you&apos;re looking for
+            </label>
+            <textarea
+              id="nl-request"
+              rows={2}
+              maxLength={1000}
+              value={promptText}
+              onChange={(e) => {
+                setPromptText(e.target.value);
+                if (parseError) setParseError(null);
+              }}
+              placeholder="e.g., 1BR under $2,400 near Dupont Circle, or ask about a DC ZIP or rent affordability"
+              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+            />
+            {parseError && (
+              <p role="alert" className="text-xs font-medium text-red-700 break-words">
+                {parseError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="submit"
+                disabled={isParsing}
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-md border border-teal-700 bg-white px-4 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+              >
+                {isParsing && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>{isParsing ? "Reading your request..." : "Fill from description"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleClearRequest}
+                disabled={isParsing}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+              >
+                Clear
+              </button>
+            </div>
+          </form>
+        </section>
 
-        <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
+        {/* 2. Latest answer area (persistent aria-live region, full width) */}
+        <div
+          ref={answerAreaRef}
+          aria-live="polite"
+          aria-atomic="true"
+          className={parsedRequest ? "mt-6 min-w-0 scroll-mt-4" : ""}
+        >
+          {parsedRequest && (
+            <AssistantResponsePanel
+              data={data}
+              parsed={parsedRequest}
+              userQuery={lastParsedPrompt}
+              searchValidation={parsedValidation}
+              onDismiss={() => {
+                setParsedRequest(null);
+                setParsedValidation(null);
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* 3. Criteria + 4. Results */}
+      <div
+        className={
+          criteriaCollapsed
+            ? "space-y-6 min-w-0"
+            : "grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start min-w-0"
+        }
+      >
+        {criteriaCollapsed ? (
+          <section
+            aria-label="Search criteria"
+            className="rounded-lg border border-slate-200 bg-white px-5 py-4 min-w-0"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-700">
+                <span className="font-semibold text-slate-900">Criteria:</span>
+                <span className="tabular-nums">{budgetSummary}</span>
+                <span aria-hidden="true" className="text-slate-400">
+                  ·
+                </span>
+                <span>{bedroomsSummary}</span>
+                <span aria-hidden="true" className="text-slate-400">
+                  ·
+                </span>
+                <span className="break-words">{workAreaSummary}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCriteriaCollapsed(false)}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+                >
+                  Edit criteria
+                </button>
+                <button
+                  type="button"
+                  onClick={runSearch}
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-md bg-teal-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:ring-offset-1 whitespace-nowrap"
+                >
+                  Find ZIP codes
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : (
+          <section
+            aria-label="Search criteria"
+            className="lg:col-span-4 rounded-lg border border-slate-200 bg-white p-5 sm:p-6 min-w-0"
+          >
+            <h2 className="text-lg font-bold text-slate-900">Your housing criteria</h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Compare DC ZIP codes against public HUD and Census benchmarks.
+            </p>
+
+            <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-5">
           {/* Monthly budget max */}
           <div>
             <label htmlFor="budget-max" className="block text-sm font-semibold text-slate-800 mb-1.5">
@@ -588,21 +711,13 @@ export function ZipFinderTab({
           </button>
         </form>
       </section>
-
-      {/* Right column: Validation & Results */}
-      <section aria-label="Search results" className="lg:col-span-8 space-y-5">
-        {/* Parsed request / deterministic intent panel */}
-        {parsedRequest && (
-          <AssistantResponsePanel
-            data={data}
-            parsed={parsedRequest}
-            searchValidation={parsedValidation}
-            onDismiss={() => {
-              setParsedRequest(null);
-              setParsedValidation(null);
-            }}
-          />
         )}
+
+      {/* Results */}
+      <section
+        aria-label="Search results"
+        className={criteriaCollapsed ? "space-y-5 min-w-0" : "lg:col-span-8 space-y-5 min-w-0"}
+      >
 
         {/* Validation issues checklist */}
         {validation && !validation.ok && (
@@ -1087,6 +1202,7 @@ export function ZipFinderTab({
           </>
         )}
       </section>
+      </div>
     </div>
   );
 }

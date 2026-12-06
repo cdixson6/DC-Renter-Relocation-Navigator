@@ -15,6 +15,7 @@ import type { AppDataset, ParsedUserRequest } from "../types";
 interface AssistantResponsePanelProps {
   data: AppDataset;
   parsed: ParsedUserRequest;
+  userQuery: string;
   searchValidation: Validation | null;
   onDismiss: () => void;
 }
@@ -128,7 +129,7 @@ function ZipSearchUnderstood({
       ) : (
         <p>
           I did not find specific search criteria to fill into the form yet. You can fill in your
-          budget, bedrooms, and work area on the left.
+          budget, bedrooms, and work area below.
         </p>
       )}
 
@@ -171,7 +172,7 @@ function ZipSearchUnderstood({
       )}
 
       <p className="text-sm text-slate-700">
-        Review or edit the form on the left, then select{" "}
+        Review or edit the criteria below, then select{" "}
         <span className="font-semibold text-slate-900">Find ZIP codes</span>.
       </p>
     </div>
@@ -531,6 +532,7 @@ function OutOfScopeCard({
 export function AssistantResponsePanel({
   data,
   parsed,
+  userQuery,
   searchValidation,
   onDismiss,
 }: AssistantResponsePanelProps) {
@@ -559,24 +561,31 @@ export function AssistantResponsePanel({
     <div
       role="region"
       aria-label={title}
-      className={`rounded-lg border p-5 ${
+      className={`rounded-lg border p-5 min-w-0 ${
         isOutOfScope
           ? "border-slate-300 bg-slate-100/90"
           : "border-teal-200 bg-white"
       }`}
     >
       <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2">
-          {isOutOfScope && (
-            <ShieldAlert className="h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+        <div className="min-w-0 space-y-1">
+          {userQuery && (
+            <p className="text-xs text-slate-600 break-words">
+              <span className="font-semibold text-slate-700">You asked:</span> {userQuery}
+            </p>
           )}
-          <h3 className="text-base font-bold text-slate-900">{title}</h3>
+          <div className="flex items-center gap-2">
+            {isOutOfScope && (
+              <ShieldAlert className="h-4 w-4 shrink-0 text-slate-700" aria-hidden="true" />
+            )}
+            <h3 className="text-base font-bold text-slate-900">{title}</h3>
+          </div>
         </div>
         <button
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss panel"
-          className="rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
+          className="shrink-0 rounded p-1 text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>
